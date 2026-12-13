@@ -1,0 +1,6 @@
+agent-api-kit
+Copyright 2026 nirholas
+
+src/x402.js is derived from @xactions/x402-mcp
+(https://github.com/nirholas/XActions/tree/main/packages/x402-mcp),
+Copyright 2024-2026 nich (@nichxbt), licensed under the Apache License 2.0.

@@ -1,0 +1,12 @@
+{
+	"name": "hello-agent-api",
+	"main": "worker.js",
+	"compatibility_date": "2026-12-01",
+	"vars": { "PAYTO_BASE": "0x4020000000000000000000000000000000000001", "ADMIN_TOKEN": "dev-only" },
+	"kv_namespaces": [{ "binding": "API_KEYS", "id": "00000000000000000000000000000000" }],
+	"ratelimits": [
+		{ "name": "FREE_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
+		{ "name": "TRIAL_LIMITER", "namespace_id": "1002", "simple": { "limit": 1, "period": 60 } },
+		{ "name": "KEY_LIMITER", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } }
+	]
+}

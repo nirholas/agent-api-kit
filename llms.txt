@@ -1,0 +1,8 @@
+# agent-api-kit
+
+> Define tools once; get an MCP server (stdio + Streamable HTTP), a REST API with OpenAPI, API keys, rate limits and x402 pay-per-call (USDC on Base/Solana), as one Cloudflare Worker. Zero dependencies.
+
+- [README](https://github.com/nirholas/agent-api-kit#readme): usage, access rules, configuration, endpoints
+- [npm](https://www.npmjs.com/package/@nirholas/agent-api-kit): `npm i @nirholas/agent-api-kit`
+- [Example worker](https://github.com/nirholas/agent-api-kit/tree/main/examples/hello)
+- [AGENTS.md](https://github.com/nirholas/agent-api-kit/blob/main/AGENTS.md): layout and rules for coding agents
