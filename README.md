@@ -69,8 +69,10 @@ A handler returns any JSON value. Objects become `structuredContent` and the JSO
 | Caller presents | Free tool | Priced tool |
 | --- | --- | --- |
 | API key (`Authorization: Bearer aak_…` or `X-API-Key`) | allowed, `KEY_LIMITER` per key | allowed, `KEY_LIMITER` per key |
-| x402 payment (`X-PAYMENT` v1, `PAYMENT-SIGNATURE` v2, or MCP `_meta["x402/payment"]`) | n/a | verified → run → settled only if the tool succeeded |
-| nothing | `FREE_LIMITER` per IP | `TRIAL_LIMITER` per IP, then **402** with terms |
+| x402 payment (`X-PAYMENT` v1, `PAYMENT-SIGNATURE` v2, or MCP `_meta["x402/payment"]`) | overage price: verified → run → settled only if the tool succeeded | tool price: verified → run → settled only if the tool succeeded |
+| nothing | `FREE_LIMITER` per IP, then **402** with overage terms (or 429 when overage is off) | `TRIAL_LIMITER` per IP, then **402** with terms |
+
+Free tools have an overage price, `$0.01` by default: once a caller has used up the free tier, they can keep going by paying per call instead of waiting. Set `OVERAGE_PRICE` (or `overagePrice` on the definition) to change it, or to `"off"` to answer 429 instead.
 
 An unpaid REST call gets HTTP 402 with an x402 v1 `PaymentRequired` body and the v2 document base64-encoded in the `PAYMENT-REQUIRED` header. Over MCP the result is `isError: true` with the v2 terms in `structuredContent`, per the x402 MCP binding. Receipts come back in `X-PAYMENT-RESPONSE` / `PAYMENT-RESPONSE`, or in `result._meta["x402/payment-response"]`.
 
@@ -89,6 +91,7 @@ The default facilitator is [PayAI](https://facilitator.payai.network), which nee
 		// "FACILITATOR_URL": "https://facilitator.payai.network",
 		// "PRICES": "{\"forecast_summary\":\"$0.02\"}",   per-tool override
 		// "FREE_TIER": "off",                              no trial calls on priced tools
+		// "OVERAGE_PRICE": "$0.02",                       free tools past the free tier (default $0.01; "off" → 429)
 		// "X402_TESTNET": "true"                           Base Sepolia + Solana devnet
 	},
 	"kv_namespaces": [{ "binding": "API_KEYS", "id": "<kv id>" }],
@@ -102,7 +105,7 @@ The default facilitator is [PayAI](https://facilitator.payai.network), which nee
 }
 ```
 
-Every binding is optional. Without `API_KEYS` or `ADMIN_TOKEN` there are no keys; without limiters there are no limits; without a `PAYTO_*` address, priced tools are served on the free limiter. One `API_KEYS` namespace can serve many Workers: each key lists the services it is valid for.
+Every binding is optional. Without `API_KEYS` or `ADMIN_TOKEN` there are no keys; without limiters there are no limits; without a `PAYTO_*` address nothing is ever charged: priced tools are served on the free limiter and free tools answer 429 past it. One `API_KEYS` namespace can serve many Workers: each key lists the services it is valid for.
 
 ## API keys
 

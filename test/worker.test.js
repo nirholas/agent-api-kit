@@ -107,10 +107,45 @@ test('REST free tool via POST and GET; validation; 404', async () => {
 	assert.equal((await post('/v1/tools/missing', {})).status, 404);
 });
 
-test('free limiter returns 429', async () => {
+test('free tool past the free tier: 402 with overage terms (default $0.01)', async () => {
 	env.FREE_LIMITER = limiter(1);
 	assert.equal((await post('/v1/tools/add', { a: 1 })).status, 200);
+	const r = await post('/v1/tools/add', { a: 1 });
+	assert.equal(r.status, 402);
+	const body = await r.json();
+	assert.match(body.error, /^Free tier used up: add costs \$0\.01 USDC per call/);
+	assert.equal(body.accepts[0].maxAmountRequired, '10000');
+	assert.ok(r.headers.get('payment-required'));
+});
+
+test('overage is paid like any priced call, and OVERAGE_PRICE tunes or disables it', async () => {
+	env.FREE_LIMITER = limiter(0);
+	const paid = await post('/v1/tools/add', { a: 1 }, { 'x-payment': encodeHeader({ x402Version: 1, scheme: 'exact', network: 'base', payload: {} }) });
+	assert.equal(paid.status, 200);
+	assert.equal(paid.headers.get('x-auth-type'), 'x402');
+	assert.ok(paid.headers.get('x-payment-response'));
+
+	env.OVERAGE_PRICE = '$0.05';
+	assert.equal((await (await post('/v1/tools/add', { a: 1 })).json()).accepts[0].maxAmountRequired, '50000');
+
+	env.OVERAGE_PRICE = 'off';
 	assert.equal((await post('/v1/tools/add', { a: 1 })).status, 429);
+	const oa = await req('/openapi.json').then((x) => x.json());
+	assert.ok(!oa.paths['/v1/tools/add'].post.responses['402']);
+});
+
+test('no receiving address: free tools fall back to 429, never 402', async () => {
+	delete env.PAYTO_BASE;
+	delete env.PAYTO_SOLANA;
+	env.FREE_LIMITER = limiter(0);
+	assert.equal((await post('/v1/tools/add', { a: 1 })).status, 429);
+});
+
+test('MCP tools/list marks overage prices as afterFreeTier', async () => {
+	const list = await rpc('tools/list', {});
+	const add = list.result.tools.find((t) => t.name === 'add');
+	assert.deepEqual(add._meta['x402/price'], { amount: '$0.01', asset: 'USDC', networks: ['base', 'solana'], afterFreeTier: true });
+	assert.equal(list.result.tools.find((t) => t.name === 'premium')._meta['x402/price'].afterFreeTier, undefined);
 });
 
 test('priced tool: trial, then 402 with v1 body and v2 header', async () => {
@@ -241,14 +276,17 @@ test('discovery documents', async () => {
 	const oa = await req('/openapi.json').then((r) => r.json());
 	assert.equal(oa.openapi, '3.1.0');
 	assert.ok(oa.paths['/v1/tools/premium'].post.responses['402']);
-	assert.ok(!oa.paths['/v1/tools/add'].post.responses['402']);
+	assert.match(oa.paths['/v1/tools/add'].post.responses['402'].description, /once the free tier is used up/);
 	const llms = await req('/llms.txt').then((r) => r.text());
 	assert.match(llms, /`premium` \(\$0\.01\)/);
+	assert.match(llms, /`add` \(free tier, then \$0\.01\)/);
 	assert.match(llms, /npx -y @nirholas\/agent-api-kit/);
 	const card = await req('/.well-known/mcp/server-card.json').then((r) => r.json());
 	assert.equal(card.remotes[0].url, `${ORIGIN}/mcp`);
 	const x = await req('/.well-known/x402').then((r) => r.json());
-	assert.deepEqual(x.resources, [`${ORIGIN}/v1/tools/premium`]);
+	assert.deepEqual(x.resources, [`${ORIGIN}/v1/tools/add`, `${ORIGIN}/v1/tools/premium`]);
+	assert.equal(x.items.find((i) => i.tool === 'add').afterFreeTier, true);
+	assert.equal(x.items.find((i) => i.tool === 'premium').afterFreeTier, undefined);
 	assert.equal((await req('/health').then((r) => r.json())).ok, true);
 	assert.equal((await req('/nope')).status, 404);
 	const opt = await req('/mcp', { method: 'OPTIONS' });

@@ -1,12 +1,15 @@
 // Discovery documents generated from a server definition: OpenAPI 3.1,
 // llms.txt, an MCP server card, x402 discovery and a landing page.
 
-import { priceOf, payToFromEnv, toolUrl } from './payments.js';
+import { chargeFor, payToFromEnv, toolUrl } from './payments.js';
 import { toAtomicAmount, toDollars } from './x402.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const dollars = (p) => (p ? `$${toDollars(toAtomicAmount(p))}` : 'free');
 const firstLine = (s) => String(s || '').split('\n')[0];
+/** What a tool costs here: null when free, { price, overage } otherwise. Nothing is charged without a receiving address. */
+const chargeHere = (t, def, env) => (Object.keys(payToFromEnv(env)).length ? chargeFor(t, def, env) : null);
+const priceLabel = (c) => (!c ? 'free' : c.overage ? `free tier, then ${dollars(c.price)}` : dollars(c.price));
 
 function exampleArgs(schema) {
 	const out = {};
@@ -26,7 +29,7 @@ function exampleArgs(schema) {
 export function openapi(def, env, origin) {
 	const paths = {};
 	for (const t of def.tools || []) {
-		const price = priceOf(t, env);
+		const c = chargeHere(t, def, env);
 		const responses = {
 			200: {
 				description: 'Tool result',
@@ -37,9 +40,9 @@ export function openapi(def, env, origin) {
 			422: { description: 'The tool ran and reported an error' },
 			429: { description: 'Rate limit exceeded' },
 		};
-		if (price) {
+		if (c) {
 			responses[402] = {
-				description: `Payment required (${dollars(price)} USDC via x402). Body is x402 v1 PaymentRequired; the PAYMENT-REQUIRED header carries v2.`,
+				description: `Payment required (${dollars(c.price)} USDC via x402${c.overage ? ', once the free tier is used up' : ''}). Body is x402 v1 PaymentRequired; the PAYMENT-REQUIRED header carries v2.`,
 				headers: { 'PAYMENT-REQUIRED': { schema: { type: 'string' }, description: 'base64 x402 v2 PaymentRequired' } },
 			};
 		}
@@ -52,7 +55,12 @@ export function openapi(def, env, origin) {
 				requestBody: { required: false, content: { 'application/json': { schema: t.inputSchema || { type: 'object' }, example: exampleArgs(t.inputSchema) } } },
 				responses,
 				security: [{}, { bearer: [] }, { apiKey: [] }],
-				...(price ? { 'x-x402': { price: dollars(price), asset: 'USDC', networks: Object.keys(payToFromEnv(env)) }, 'x-payment-info': { price: dollars(price), protocol: 'x402' } } : {}),
+				...(c
+					? {
+							'x-x402': { price: dollars(c.price), asset: 'USDC', networks: Object.keys(payToFromEnv(env)), ...(c.overage ? { afterFreeTier: true } : {}) },
+							'x-payment-info': { price: dollars(c.price), protocol: 'x402' },
+						}
+					: {}),
 				...(t.annotations?.readOnlyHint ? { 'x-read-only': true } : {}),
 			},
 		};
@@ -96,14 +104,22 @@ export function serverCard(def, origin) {
 }
 
 export function x402Discovery(def, env, origin) {
-	const priced = (def.tools || []).filter((t) => priceOf(t, env));
+	const priced = (def.tools || []).map((t) => ({ t, c: chargeHere(t, def, env) })).filter((x) => x.c);
 	return {
 		version: 1,
 		x402Version: [1, 2],
 		facilitator: env.FACILITATOR_URL || 'https://facilitator.payai.network',
 		payTo: payToFromEnv(env),
-		resources: priced.map((t) => toolUrl(origin, t)),
-		items: priced.map((t) => ({ resource: toolUrl(origin, t), method: 'POST', tool: t.name, price: dollars(priceOf(t, env)), asset: 'USDC', description: firstLine(t.description) })),
+		resources: priced.map(({ t }) => toolUrl(origin, t)),
+		items: priced.map(({ t, c }) => ({
+			resource: toolUrl(origin, t),
+			method: 'POST',
+			tool: t.name,
+			price: dollars(c.price),
+			asset: 'USDC',
+			...(c.overage ? { afterFreeTier: true } : {}),
+			description: firstLine(t.description),
+		})),
 		mcp: `${origin}/mcp`,
 	};
 }
@@ -129,11 +145,11 @@ export function llmsTxt(def, env, origin) {
 		'',
 		'- Free tier: rate-limited per IP, no signup.',
 		'- API key: `Authorization: Bearer aak_...` (or `X-API-Key`) for higher limits.',
-		'- x402: priced tools answer HTTP 402 with terms (USDC on Base or Solana). Pay and retry with `X-PAYMENT` (v1) or `PAYMENT-SIGNATURE` (v2). Over MCP, send the payload in `params._meta["x402/payment"]`.',
+		'- x402: priced tools, and free tools once the free tier is used up, answer HTTP 402 with terms (USDC on Base or Solana). Pay and retry with `X-PAYMENT` (v1) or `PAYMENT-SIGNATURE` (v2). Over MCP, send the payload in `params._meta["x402/payment"]`.',
 		'',
 		'## Tools',
 		'',
-		...(def.tools || []).map((t) => `- \`${t.name}\` (${dollars(priceOf(t, env))}): ${firstLine(t.description)}`),
+		...(def.tools || []).map((t) => `- \`${t.name}\` (${priceLabel(chargeHere(t, def, env))}): ${firstLine(t.description)}`),
 		'',
 	];
 	return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
@@ -153,13 +169,13 @@ export function landingJson(def, env, origin) {
 		llms: `${origin}${llmsPath(def)}`,
 		repository: def.repository,
 		npm: def.npm,
-		tools: (def.tools || []).map((t) => ({ name: t.name, price: dollars(priceOf(t, env)), url: toolUrl(origin, t), description: firstLine(t.description) })),
+		tools: (def.tools || []).map((t) => ({ name: t.name, price: priceLabel(chargeHere(t, def, env)), url: toolUrl(origin, t), description: firstLine(t.description) })),
 	};
 }
 
 export function landingHtml(def, env, origin) {
 	const tools = (def.tools || [])
-		.map((t) => `<tr><td><code>${esc(t.name)}</code></td><td>${esc(dollars(priceOf(t, env)))}</td><td>${esc(firstLine(t.description))}</td></tr>`)
+		.map((t) => `<tr><td><code>${esc(t.name)}</code></td><td>${esc(priceLabel(chargeHere(t, def, env)))}</td><td>${esc(firstLine(t.description))}</td></tr>`)
 		.join('');
 	const first = (def.tools || [])[0];
 	const curl = first ? `curl -s ${origin}/v1/tools/${first.name} \\\n  -H 'content-type: application/json' \\\n  -d '${JSON.stringify(exampleArgs(first.inputSchema))}'` : '';
@@ -173,6 +189,6 @@ export function landingHtml(def, env, origin) {
 <h2>Connect an agent (MCP)</h2><pre>${esc(mcpJson)}</pre>${def.npm ? `<p>Or run it locally: <code>npx -y ${esc(def.npm)}</code></p>` : ''}
 <h2>Call it over HTTP</h2><pre>${esc(curl)}</pre>
 <h2>Tools</h2><table><thead><tr><th>Tool</th><th>Price</th><th>What it does</th></tr></thead><tbody>${tools}</tbody></table>
-<h2>Auth and payment</h2><p>No signup: a free tier is rate-limited per IP. API keys (<code>Authorization: Bearer aak_…</code>) raise limits. Priced tools also accept x402 pay-per-call in USDC on Base or Solana: an unpaid call returns HTTP 402 with the terms.</p>
+<h2>Auth and payment</h2><p>No signup: a free tier is rate-limited per IP. API keys (<code>Authorization: Bearer aak_…</code>) raise limits. Priced tools, and free tools once the free tier is used up, take x402 pay-per-call in USDC on Base or Solana: an unpaid call returns HTTP 402 with the terms.</p>
 </body></html>`;
 }

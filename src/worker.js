@@ -16,7 +16,7 @@
 import { createMcp, errorResult, toCallResult, PARSE_ERROR } from './protocol.js';
 import { validate, withDefaults } from './validate.js';
 import { presentedKey, lookupKey, underLimit, clientIp, adminToken, safeEqual, createKey, listKeys, revokeKey, KEY_PREFIX } from './auth.js';
-import { termsFor, readPayment, verifyPayment, settlePayment, priceOf, payToFromEnv } from './payments.js';
+import { termsFor, readPayment, verifyPayment, settlePayment, chargeFor, payToFromEnv } from './payments.js';
 import { encodeHeader } from './x402.js';
 import { openapi, serverCard, x402Discovery, llmsTxt, landingHtml, landingJson } from './docs.js';
 
@@ -83,16 +83,19 @@ export function createWorker(def) {
 			return { auth: { type: 'key', keyId: rec.id } };
 		}
 		const origin = new URL(request.url).origin;
-		const priced = priceOf(tool, env);
-		const terms = priced ? await termsFor(tool, env, origin) : null;
+		const charge = chargeFor(tool, def, env);
+		// Terms are null when nothing can receive payment (no PAYTO_* address or no network the facilitator settles).
+		const terms = charge ? await termsFor(tool, env, origin, charge) : null;
 		if (terms && payload) {
 			const v = await verifyPayment(env, terms, payload);
 			if (!v.ok) return { deny: { status: 402, message: v.reason, terms } };
 			return { auth: { type: 'x402', payer: v.payer, network: v.requirement.network }, verified: v };
 		}
 		const ip = clientIp(request);
-		if (!terms) {
+		if (!terms || charge.overage) {
+			// Free tool: free per IP, then pay per call (overage) or wait.
 			if (await underLimit(env.FREE_LIMITER, ip)) return { auth: { type: 'free' } };
+			if (terms) return { deny: { status: 402, message: terms.v1.error, terms } };
 			return { deny: { status: 429, message: 'Free tier rate limit exceeded. Use an API key for higher limits.' } };
 		}
 		if (env.FREE_TIER !== 'off' && (await underLimit(env.TRIAL_LIMITER, ip))) return { auth: { type: 'trial' } };
@@ -107,9 +110,9 @@ export function createWorker(def) {
 	const mcpFor = (env, request) =>
 		createMcp(def, {
 			toolMeta: (t) => {
-				const p = priceOf(t, env);
+				const c = chargeFor(t, def, env);
 				const networks = Object.keys(payToFromEnv(env));
-				return p && networks.length ? { 'x402/price': { amount: p, asset: 'USDC', networks } } : undefined;
+				return c && networks.length ? { 'x402/price': { amount: c.price, asset: 'USDC', networks, ...(c.overage ? { afterFreeTier: true } : {}) } } : undefined;
 			},
 			async authorize(tool, args, ctx, msg) {
 				const d = await decide(tool, request, env, readPayment(request, msg));

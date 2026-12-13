@@ -28,6 +28,21 @@ export function priceOf(tool, env) {
 	return tool.price || null;
 }
 
+/** Price per call for free tools once the free tier is used up. "off" (env OVERAGE_PRICE or def.overagePrice) disables it. */
+export const DEFAULT_OVERAGE_PRICE = '$0.01';
+export function overagePriceOf(def, env) {
+	const v = env?.OVERAGE_PRICE ?? def?.overagePrice ?? DEFAULT_OVERAGE_PRICE;
+	return v === 'off' || v === false || v == null || v === '' ? null : v;
+}
+
+/** What a caller pays for a tool: { price, overage } where overage means "only after the free tier". null when free and no overage. */
+export function chargeFor(tool, def, env) {
+	const price = priceOf(tool, env);
+	if (price) return { price, overage: false };
+	const overage = overagePriceOf(def, env);
+	return overage ? { price: overage, overage: true } : null;
+}
+
 export const toolUrl = (origin, tool) => `${origin}/v1/tools/${encodeURIComponent(tool.name)}`;
 
 const facilitators = new Map();
@@ -38,8 +53,8 @@ function facilitatorFor(env) {
 }
 
 /** Terms for a priced tool, or null when the tool is free or nothing can receive payment. */
-export async function termsFor(tool, env, origin) {
-	const price = priceOf(tool, env);
+export async function termsFor(tool, env, origin, { price: override, overage = false } = {}) {
+	const price = override ?? priceOf(tool, env);
 	if (!price) return null;
 	let payTo = payToFromEnv(env);
 	if (!Object.keys(payTo).length) return null;
@@ -56,7 +71,10 @@ export async function termsFor(tool, env, origin) {
 		extras: supported || {},
 	});
 	if (!terms.v1.accepts.length) return null;
-	const message = `Payment required: ${tool.name} costs $${toDollars(toAtomicAmount(price))} USDC`;
+	const cost = `$${toDollars(toAtomicAmount(price))} USDC`;
+	const message = overage
+		? `Free tier used up: ${tool.name} costs ${cost} per call until it resets. Pay with x402 or use an API key.`
+		: `Payment required: ${tool.name} costs ${cost}`;
 	terms.v1.error = message;
 	terms.v2.error = message;
 	terms.price = price;
