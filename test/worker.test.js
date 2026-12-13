@@ -269,3 +269,24 @@ test('MCP: clients on protocol < 2025-06-18 get no outputSchema or structuredCon
 	const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'o', version: '0' } }, 4, {});
 	assert.equal(init.result.protocolVersion, '2024-11-05');
 });
+
+test('site mode: the site keeps /, /llms.txt and /robots.txt; the API keeps its paths', async () => {
+	const siteWorker = createWorker({
+		...def,
+		site: true,
+		fetch: (request) => new Response(`site:${new URL(request.url).pathname}`, { headers: { 'content-type': 'text/plain' } }),
+	});
+	const get = (path, headers = {}) => siteWorker.fetch(new Request(ORIGIN + path, { headers: { 'cf-connecting-ip': '9.9.9.9', ...headers } }), env, {});
+	for (const p of ['/', '/llms.txt', '/robots.txt', '/favicon.ico', '/guide']) assert.equal(await (await get(p)).text(), `site:${p}`);
+	assert.match(await (await get('/api', { accept: 'text/html' })).text(), /Kit Fixture/);
+	const llms = await (await get('/api/llms.txt')).text();
+	assert.match(llms, /API page: https:\/\/kit-fixture\.example\.workers\.dev\/api/);
+	assert.equal((await get('/api?format=json').then((r) => r.json())).llms, `${ORIGIN}/api/llms.txt`);
+	assert.equal((await get('/health').then((r) => r.json())).ok, true);
+	assert.ok((await get('/openapi.json').then((r) => r.json())).paths['/v1/tools/add']);
+	const r = await siteWorker.fetch(new Request(`${ORIGIN}/v1/tools/add`, { method: 'POST', body: '{"a":1}', headers: { 'cf-connecting-ip': '9.9.9.9' } }), env, {});
+	assert.deepEqual(await r.json(), { sum: 2 });
+	// OPTIONS: API paths get CORS preflight, site paths go to the site
+	assert.equal((await siteWorker.fetch(new Request(`${ORIGIN}/mcp`, { method: 'OPTIONS' }), env, {})).status, 204);
+	assert.equal(await (await siteWorker.fetch(new Request(`${ORIGIN}/page`, { method: 'OPTIONS' }), env, {})).text(), 'site:/page');
+});

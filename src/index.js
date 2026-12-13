@@ -3,7 +3,7 @@
 // pay-per-call, deployable as one Cloudflare Worker.
 
 export { createMcp, McpError, ToolError, toCallResult, errorResult, SUPPORTED_VERSIONS, LATEST_VERSION } from './protocol.js';
-export { createWorker } from './worker.js';
+export { createWorker, API_PATHS } from './worker.js';
 export { validate, withDefaults } from './validate.js';
 export { createKey, listKeys, revokeKey, lookupKey, sha256hex, randomKey } from './auth.js';
 export { termsFor, priceOf, payToFromEnv } from './payments.js';

@@ -121,6 +121,7 @@ export function llmsTxt(def, env, origin) {
 		def.npm ? `- MCP (stdio, local): \`npx -y ${def.npm}\`` : '',
 		`- REST: \`POST ${origin}/v1/tools/<tool>\` with JSON arguments`,
 		`- OpenAPI: ${origin}/openapi.json`,
+		def.site ? `- API page: ${origin}/api` : '',
 		`- MCP server card: ${origin}/.well-known/mcp/server-card.json`,
 		def.repository ? `- Source: ${def.repository}` : '',
 		'',
@@ -138,6 +139,9 @@ export function llmsTxt(def, env, origin) {
 	return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
 
+/** Where the API's own llms.txt lives: /llms.txt, or /api/llms.txt when a site owns the root. */
+export const llmsPath = (def) => (def.site ? '/api/llms.txt' : '/llms.txt');
+
 export function landingJson(def, env, origin) {
 	return {
 		name: def.name,
@@ -146,7 +150,7 @@ export function landingJson(def, env, origin) {
 		description: def.description,
 		mcp: `${origin}/mcp`,
 		openapi: `${origin}/openapi.json`,
-		llms: `${origin}/llms.txt`,
+		llms: `${origin}${llmsPath(def)}`,
 		repository: def.repository,
 		npm: def.npm,
 		tools: (def.tools || []).map((t) => ({ name: t.name, price: dollars(priceOf(t, env)), url: toolUrl(origin, t), description: firstLine(t.description) })),
@@ -162,10 +166,10 @@ export function landingHtml(def, env, origin) {
 	const mcpJson = JSON.stringify({ mcpServers: { [def.name]: { type: 'http', url: `${origin}/mcp` } } }, null, 2);
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(def.title || def.name)} API and MCP server</title><meta name="description" content="${esc(firstLine(def.description))}">
-<link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt"><link rel="service-desc" type="application/json" href="/openapi.json">
+<link rel="alternate" type="text/plain" href="${llmsPath(def)}" title="llms.txt"><link rel="service-desc" type="application/json" href="/openapi.json">
 <style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.5}code,pre{font-family:ui-monospace,monospace;font-size:.9em}pre{background:#8881;padding:1rem;overflow:auto;border-radius:6px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #8884;padding:.4rem;text-align:left;vertical-align:top}</style></head>
 <body><h1>${esc(def.title || def.name)}</h1><p>${esc(def.description)}</p>
-<p><a href="/openapi.json">OpenAPI</a> · <a href="/llms.txt">llms.txt</a> · <a href="/.well-known/mcp/server-card.json">MCP server card</a> · <a href="/.well-known/x402">x402</a>${def.repository ? ` · <a href="${esc(def.repository)}">Source</a>` : ''}</p>
+<p><a href="/openapi.json">OpenAPI</a> · <a href="${llmsPath(def)}">llms.txt</a> · <a href="/.well-known/mcp/server-card.json">MCP server card</a> · <a href="/.well-known/x402">x402</a>${def.repository ? ` · <a href="${esc(def.repository)}">Source</a>` : ''}</p>
 <h2>Connect an agent (MCP)</h2><pre>${esc(mcpJson)}</pre>${def.npm ? `<p>Or run it locally: <code>npx -y ${esc(def.npm)}</code></p>` : ''}
 <h2>Call it over HTTP</h2><pre>${esc(curl)}</pre>
 <h2>Tools</h2><table><thead><tr><th>Tool</th><th>Price</th><th>What it does</th></tr></thead><tbody>${tools}</tbody></table>

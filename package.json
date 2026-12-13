@@ -1,6 +1,6 @@
 {
   "name": "@nirholas/agent-api-kit",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Define tools once: get an MCP server (stdio + Streamable HTTP), a REST API with OpenAPI, API keys, rate limits and x402 pay-per-call in USDC, as one Cloudflare Worker.",
   "type": "module",
   "main": "./src/index.js",

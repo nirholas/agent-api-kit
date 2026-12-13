@@ -134,6 +134,25 @@ Rate limits use Cloudflare's rate-limiting binding, which counts per location an
 
 Add your own routes with a `fetch(request, env, ctx)` function on the definition. It runs after the built-in routes and returns a `Response`, or nothing to fall through to 404.
 
+## Add the API to an existing site's Worker
+
+If a Worker already serves a website (static assets), set `site: true` and let `fetch` serve the site. The site keeps `/`, `/llms.txt`, `/robots.txt` and `/favicon.ico`. The API answers `/mcp`, `/v1/*`, `/openapi.json`, `/health`, `/.well-known/mcp/*`, `/.well-known/x402` and `/admin/*`, and moves its landing page and llms.txt to `/api` and `/api/llms.txt`.
+
+```js
+import { createWorker } from '@nirholas/agent-api-kit';
+import server from './server.js';
+export default createWorker({ ...server, site: true, fetch: (request, env) => env.ASSETS.fetch(request) });
+```
+
+With `[assets]`, list the API paths in `run_worker_first` so they reach the Worker instead of the asset server (`API_PATHS` exports the list):
+
+```toml
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/mcp", "/v1/*", "/api", "/api/*", "/openapi.json", "/health", "/.well-known/mcp/*", "/.well-known/mcp.json", "/.well-known/x402", "/admin/*"]
+```
+
 ## Use a hosted server from a local MCP client
 
 ```sh

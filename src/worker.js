@@ -20,6 +20,13 @@ import { termsFor, readPayment, verifyPayment, settlePayment, priceOf, payToFrom
 import { encodeHeader } from './x402.js';
 import { openapi, serverCard, x402Discovery, llmsTxt, landingHtml, landingJson } from './docs.js';
 
+function landing(def, env, origin, request, url) {
+	const accept = request.headers.get('accept') || '';
+	if (url.searchParams.get('format') === 'json' || (accept.includes('application/json') && !accept.includes('text/html'))) return json(landingJson(def, env, origin));
+	if (accept.includes('text/markdown')) return text(llmsTxt(def, env, origin), 'text/markdown');
+	return text(landingHtml(def, env, origin), 'text/html');
+}
+
 const CORS = {
 	'access-control-allow-origin': '*',
 	'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
@@ -52,12 +59,20 @@ function argsFromQuery(url, schema) {
 	return out;
 }
 
+/** Paths the API answers in site mode; a site's Worker config should run the Worker first for these. */
+export const API_PATHS = ['/mcp', '/v1/*', '/api', '/api/*', '/openapi.json', '/health', '/.well-known/mcp/*', '/.well-known/mcp.json', '/.well-known/x402', '/admin/*'];
+const isApiPath = (path) => /^\/(mcp|v1\/|api(\/|$)|openapi\.json$|health$|\.well-known\/(mcp|x402)|admin\/)/.test(path);
+
 /**
  * @param {object} def  server definition: { name, title, version, description, instructions,
- *   homepage, repository, npm, license, tools, resources, resourceTemplates, prompts, fetch? }
+ *   homepage, repository, npm, license, tools, resources, resourceTemplates, prompts,
+ *   fetch?, site? }  site: true when def.fetch serves a website that owns / and its llms.txt/robots.txt
  */
 export function createWorker(def) {
 	const service = def.name;
+	// Site mode: an existing website owns /, /llms.txt, /robots.txt and /favicon.ico (served by def.fetch);
+	// the API keeps /mcp, /v1/*, /api, /api/llms.txt, /openapi.json, /health, /.well-known/{mcp*,x402} and /admin/*.
+	const site = Boolean(def.site);
 
 	async function decide(tool, request, env, payload) {
 		const key = presentedKey(request);
@@ -209,19 +224,20 @@ export function createWorker(def) {
 			const path = url.pathname.replace(/\/+$/, '') || '/';
 			const origin = url.origin;
 			try {
-				if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+				if (request.method === 'OPTIONS' && (!site || isApiPath(path))) return new Response(null, { status: 204, headers: CORS });
 				if (path === '/mcp' || path === '/mcp/') return await handleMcp(request, env, ctx);
 				const tm = path.match(/^\/v1\/tools\/([A-Za-z0-9_.-]+)$/);
 				if (tm) return await handleTool(request, env, ctx, decodeURIComponent(tm[1]));
 				if (path.startsWith('/admin/')) return await handleAdmin(request, env, path);
 				if (request.method === 'GET' || request.method === 'HEAD') {
 					switch (path) {
-						case '/': {
-							const accept = request.headers.get('accept') || '';
-							if (url.searchParams.get('format') === 'json' || (accept.includes('application/json') && !accept.includes('text/html'))) return json(landingJson(def, env, origin));
-							if (accept.includes('text/markdown')) return text(llmsTxt(def, env, origin), 'text/markdown');
-							return text(landingHtml(def, env, origin), 'text/html');
-						}
+						case '/':
+							if (!site) return landing(def, env, origin, request, url);
+							break;
+						case '/api':
+							return landing(def, env, origin, request, url);
+						case '/api/llms.txt':
+							return text(llmsTxt(def, env, origin), 'text/plain');
 						case '/health':
 							return json({ ok: true, name: def.name, version: def.version });
 						case '/v1/tools':
@@ -229,16 +245,19 @@ export function createWorker(def) {
 						case '/openapi.json':
 							return json(openapi(def, env, origin));
 						case '/llms.txt':
-							return text(llmsTxt(def, env, origin), 'text/plain');
+							if (!site) return text(llmsTxt(def, env, origin), 'text/plain');
+							break;
 						case '/.well-known/mcp/server-card.json':
 						case '/.well-known/mcp.json':
 							return json(serverCard(def, origin));
 						case '/.well-known/x402':
 							return json(x402Discovery(def, env, origin));
 						case '/robots.txt':
-							return text('User-agent: *\nAllow: /\n', 'text/plain');
+							if (!site) return text('User-agent: *\nAllow: /\n', 'text/plain');
+							break;
 						case '/favicon.ico':
-							return new Response(null, { status: 204 });
+							if (!site) return new Response(null, { status: 204 });
+							break;
 					}
 				}
 				if (def.fetch) {
