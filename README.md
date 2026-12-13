@@ -113,7 +113,9 @@ npx @nirholas/agent-api-kit keys list   https://weather-tools.example.workers.de
 npx @nirholas/agent-api-kit keys revoke https://weather-tools.example.workers.dev <id>
 ```
 
-Keys are `aak_` plus 40 base62 characters. Only their SHA-256 is stored, and the plaintext is shown once.
+Keys are `aak_` plus 40 base62 characters. Only their SHA-256 is stored, and the plaintext is shown once. Revocation reaches every Cloudflare location within about a minute: KV is eventually consistent, and each Worker instance caches a key lookup for 60 seconds.
+
+Rate limits use Cloudflare's rate-limiting binding, which counts per location and is approximate. Treat the free tier as a soft limit, not a quota.
 
 ## Endpoints
 
