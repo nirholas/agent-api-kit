@@ -63,7 +63,7 @@ beforeEach(() => {
 
 const req = (path, init = {}) => worker.fetch(new Request(ORIGIN + path, { ...init, headers: { 'cf-connecting-ip': '1.2.3.4', ...(init.headers || {}) } }), env, { waitUntil() {} });
 const post = (path, body, headers = {}) => req(path, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
-const rpc = (method, params, id = 1, headers) => post('/mcp', { jsonrpc: '2.0', id, method, params }, headers).then((r) => r.json());
+const rpc = (method, params, id = 1, headers = { 'mcp-protocol-version': '2025-11-25' }) => post('/mcp', { jsonrpc: '2.0', id, method, params }, headers).then((r) => r.json());
 
 test('MCP initialize, list, call, resources, prompts', async () => {
 	const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
@@ -254,4 +254,18 @@ test('discovery documents', async () => {
 	const opt = await req('/mcp', { method: 'OPTIONS' });
 	assert.equal(opt.status, 204);
 	assert.equal(opt.headers.get('access-control-allow-origin'), '*');
+});
+
+test('MCP: clients on protocol < 2025-06-18 get no outputSchema or structuredContent', async () => {
+	const old = { 'mcp-protocol-version': '2025-03-26' };
+	const list = await rpc('tools/list', {}, 1, old);
+	assert.ok(list.result.tools.every((t) => !t.outputSchema));
+	const call = await rpc('tools/call', { name: 'add', arguments: { a: 1 } }, 2, old);
+	assert.equal(call.result.structuredContent, undefined);
+	assert.match(call.result.content[0].text, /"sum": 2/);
+	// no header after initialize = 2025-03-26 per the Streamable HTTP spec
+	const bare = await rpc('tools/list', {}, 3, {});
+	assert.ok(bare.result.tools.every((t) => !t.outputSchema));
+	const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'o', version: '0' } }, 4, {});
+	assert.equal(init.result.protocolVersion, '2024-11-05');
 });

@@ -7,6 +7,9 @@ import { validate, withDefaults } from './validate.js';
 
 export const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 export const LATEST_VERSION = SUPPORTED_VERSIONS[0];
+// outputSchema and structuredContent exist from this version on; older clients get neither.
+export const STRUCTURED_FROM = '2025-06-18';
+const isStructured = (v) => !v || v >= STRUCTURED_FROM; // ISO dates compare as strings
 
 export const PARSE_ERROR = -32700;
 export const INVALID_REQUEST = -32600;
@@ -63,10 +66,20 @@ export function createMcp(def, hooks = {}) {
 	const prompts = def.prompts || [];
 	const toolMap = new Map(tools.map((t) => [t.name, t]));
 	const promptMap = new Map(prompts.map((p) => [p.name, p]));
+	// Negotiated version of a long-lived session (stdio). Over HTTP each request
+	// carries it in ctx.protocolVersion (the MCP-Protocol-Version header) instead.
+	let negotiated = null;
+	const versionOf = (ctx) => ctx?.protocolVersion || negotiated || LATEST_VERSION;
+	const stripStructured = (result, ctx) => {
+		if (isStructured(versionOf(ctx)) || !result || !('structuredContent' in result)) return result;
+		const { structuredContent, ...rest } = result;
+		return rest;
+	};
 
 	const handlers = {
 		initialize(params = {}) {
 			const protocolVersion = SUPPORTED_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : LATEST_VERSION;
+			negotiated = protocolVersion;
 			const capabilities = {};
 			if (tools.length) capabilities.tools = { listChanged: false };
 			if (resources.length || resourceTemplates.length) capabilities.resources = { listChanged: false, subscribe: false };
@@ -85,7 +98,7 @@ export function createMcp(def, hooks = {}) {
 			};
 		},
 		ping: () => ({}),
-		'tools/list': () => ({
+		'tools/list': (params, ctx) => ({
 			tools: tools.map((t) => {
 				const meta = hooks.toolMeta?.(t);
 				return {
@@ -93,7 +106,7 @@ export function createMcp(def, hooks = {}) {
 					...(t.title ? { title: t.title } : {}),
 					description: t.description,
 					inputSchema: t.inputSchema || { type: 'object', properties: {} },
-					...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
+					...(t.outputSchema && isStructured(versionOf(ctx)) ? { outputSchema: t.outputSchema } : {}),
 					...(t.annotations ? { annotations: t.annotations } : {}),
 					...(meta ? { _meta: meta } : {}),
 				};
@@ -108,7 +121,7 @@ export function createMcp(def, hooks = {}) {
 			let gate = {};
 			if (hooks.authorize) {
 				gate = (await hooks.authorize(tool, args, ctx, msg)) || {};
-				if (gate.deny) return gate.deny;
+				if (gate.deny) return stripStructured(gate.deny, ctx);
 			}
 			let result;
 			try {
@@ -116,7 +129,7 @@ export function createMcp(def, hooks = {}) {
 			} catch (e) {
 				result = errorResult(e instanceof McpError || e?.expose ? e.message : `Error: ${e?.message || e}`);
 			}
-			return gate.finalize ? gate.finalize(result) : result;
+			return stripStructured(gate.finalize ? await gate.finalize(result) : result, ctx);
 		},
 		'resources/list': () => ({ resources: resources.map(({ read, ...meta }) => meta) }),
 		'resources/templates/list': () => ({ resourceTemplates: resourceTemplates.map(({ match, read, ...meta }) => meta) }),

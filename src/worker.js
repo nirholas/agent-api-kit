@@ -131,7 +131,11 @@ export function createWorker(def) {
 		} catch {
 			return json({ jsonrpc: '2.0', id: null, error: { code: PARSE_ERROR, message: 'Parse error' } }, 400);
 		}
-		const out = await mcpFor(env, request).handleBody(body, { env, request, waitUntil: ctx?.waitUntil?.bind(ctx), service });
+		// Streamable HTTP: clients send MCP-Protocol-Version after initialize; without it the spec says assume 2025-03-26.
+		const header = request.headers.get('mcp-protocol-version');
+		const isInit = !Array.isArray(body) && body?.method === 'initialize';
+		const protocolVersion = header || (isInit ? undefined : '2025-03-26');
+		const out = await mcpFor(env, request).handleBody(body, { env, request, waitUntil: ctx?.waitUntil?.bind(ctx), service, protocolVersion });
 		if (out === null) return new Response(null, { status: 202, headers: CORS });
 		return json(out);
 	}

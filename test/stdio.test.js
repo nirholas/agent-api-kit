@@ -41,3 +41,14 @@ test('stdio server: handshake, tools, priced tool runs locally without payment',
 	const code = await s.close();
 	assert.equal(code, 0);
 });
+
+test('stdio: an old client negotiates 2024-11-05 and gets no structured output', async () => {
+	const s = session('./stdio-server.js');
+	const init = await s.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'o', version: '0' } });
+	assert.equal(init.result.protocolVersion, '2024-11-05');
+	const list = await s.call('tools/list', {});
+	assert.ok(list.result.tools.every((t) => !t.outputSchema));
+	const add = await s.call('tools/call', { name: 'add', arguments: { a: 1 } });
+	assert.equal(add.result.structuredContent, undefined);
+	await s.close();
+});
