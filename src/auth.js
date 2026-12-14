@@ -65,11 +65,11 @@ export async function lookupKey(env, key, service) {
 	return r;
 }
 
-export async function createKey(env, { label = '', services = ['*'] } = {}) {
+export async function createKey(env, { label = '', services = ['*'], aws } = {}) {
 	const key = randomKey();
 	const sha = await sha256hex(key);
 	const id = sha.slice(0, 16);
-	const record = { id, label: String(label).slice(0, 200), services, created: new Date().toISOString() };
+	const record = { id, label: String(label).slice(0, 200), services, created: new Date().toISOString(), ...(aws ? { aws } : {}) };
 	await env.API_KEYS.put(`key:${sha}`, JSON.stringify(record));
 	await env.API_KEYS.put(`id:${id}`, sha);
 	return { key, ...record };
@@ -97,6 +97,30 @@ export async function revokeKey(env, id) {
 	await env.API_KEYS.put(`key:${sha}`, JSON.stringify({ ...r, disabled: true, revoked: new Date().toISOString() }));
 	cache.delete(sha);
 	return true;
+}
+
+/**
+ * Self-service rotation: the holder of a valid key gets a new key with the same
+ * label, services and AWS Marketplace binding, and the presented key is revoked.
+ * @returns {Promise<{issued: object, previous: object}|null>} null when the key is unknown or revoked
+ */
+export async function rotateKey(env, key) {
+	if (!env.API_KEYS || !key || !key.startsWith(KEY_PREFIX)) return null;
+	const sha = await sha256hex(key);
+	const r = await env.API_KEYS.get(`key:${sha}`, 'json');
+	if (!r || r.disabled) return null;
+	const issued = await createKey(env, { label: r.label, services: r.services, aws: r.aws });
+	await revokeKey(env, r.id);
+	return { issued, previous: r };
+}
+
+/** Self-service revocation by the key's holder. */
+export async function revokeOwnKey(env, key) {
+	if (!env.API_KEYS || !key || !key.startsWith(KEY_PREFIX)) return null;
+	const r = await env.API_KEYS.get(`key:${await sha256hex(key)}`, 'json');
+	if (!r || r.disabled) return null;
+	await revokeKey(env, r.id);
+	return r;
 }
 
 /** The admin token: a plain string var/secret, or a Secrets Store binding (has .get()). */

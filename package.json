@@ -1,6 +1,6 @@
 {
   "name": "@nirholas/agent-api-kit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Define tools once: get an MCP server (stdio + Streamable HTTP), a REST API with OpenAPI, API keys, rate limits and x402 pay-per-call in USDC, as one Cloudflare Worker.",
   "type": "module",
   "main": "./src/index.js",
@@ -9,6 +9,7 @@
     "./worker": "./src/worker.js",
     "./stdio": "./src/stdio.js",
     "./x402": "./src/x402.js",
+    "./aws-marketplace": "./src/aws-marketplace.js",
     "./protocol": "./src/protocol.js",
     "./package.json": "./package.json"
   },
@@ -17,6 +18,7 @@
   },
   "files": [
     "src",
+    "docs",
     "bin",
     "README.md",
     "LICENSE",
@@ -43,7 +45,8 @@
     "base",
     "solana",
     "agents",
-    "pay-per-call"
+    "pay-per-call",
+    "aws-marketplace"
   ],
   "homepage": "https://github.com/nirholas/agent-api-kit#readme",
   "repository": {

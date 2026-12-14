@@ -11,11 +11,15 @@
 //   API_KEYS (KV), FREE_LIMITER / TRIAL_LIMITER / KEY_LIMITER (ratelimit),
 //   ADMIN_TOKEN (secret or Secrets Store), PAYTO_BASE, PAYTO_SOLANA,
 //   FACILITATOR_URL, PRICES (JSON), FREE_TIER ("off" disables trial calls on priced tools),
-//   X402_TESTNET ("true" → Base Sepolia / Solana devnet).
+//   X402_TESTNET ("true" → Base Sepolia / Solana devnet),
+//   AWS_MP_* (AWS Marketplace fulfillment at /aws/register and /aws/events; see aws-marketplace.js).
+//
+// Key holders can rotate (POST /v1/keys/rotate) or revoke (POST /v1/keys/revoke) their own key.
 
 import { createMcp, errorResult, toCallResult, PARSE_ERROR } from './protocol.js';
 import { validate, withDefaults } from './validate.js';
-import { presentedKey, lookupKey, underLimit, clientIp, adminToken, safeEqual, createKey, listKeys, revokeKey, KEY_PREFIX } from './auth.js';
+import { presentedKey, lookupKey, underLimit, clientIp, adminToken, safeEqual, createKey, listKeys, revokeKey, rotateKey, revokeOwnKey, sha256hex, KEY_PREFIX } from './auth.js';
+import { handleAwsMarketplace, rebindLicense } from './aws-marketplace.js';
 import { termsFor, readPayment, verifyPayment, settlePayment, chargeFor, payToFromEnv } from './payments.js';
 import { encodeHeader } from './x402.js';
 import { openapi, serverCard, x402Discovery, llmsTxt, landingHtml, landingJson } from './docs.js';
@@ -60,8 +64,8 @@ function argsFromQuery(url, schema) {
 }
 
 /** Paths the API answers in site mode; a site's Worker config should run the Worker first for these. */
-export const API_PATHS = ['/mcp', '/v1/*', '/api', '/api/*', '/openapi.json', '/health', '/.well-known/mcp/*', '/.well-known/mcp.json', '/.well-known/x402', '/admin/*'];
-const isApiPath = (path) => /^\/(mcp|v1\/|api(\/|$)|openapi\.json$|health$|\.well-known\/(mcp|x402)|admin\/)/.test(path);
+export const API_PATHS = ['/mcp', '/v1/*', '/api', '/api/*', '/openapi.json', '/health', '/.well-known/mcp/*', '/.well-known/mcp.json', '/.well-known/x402', '/admin/*', '/aws/*'];
+const isApiPath = (path) => /^\/(mcp|v1\/|api(\/|$)|openapi\.json$|health$|\.well-known\/(mcp|x402)|admin\/|aws\/)/.test(path);
 
 /**
  * @param {object} def  server definition: { name, title, version, description, instructions,
@@ -221,6 +225,25 @@ export function createWorker(def) {
 		return json({ error: 'Not found' }, 404);
 	}
 
+	async function handleOwnKey(request, env, path) {
+		if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, { allow: 'POST' });
+		if (!env.API_KEYS) return json({ error: 'Not found' }, 404);
+		const key = presentedKey(request);
+		if (!key) return json({ error: 'Send the key to rotate or revoke as Authorization: Bearer aak_...' }, 401, { 'www-authenticate': 'Bearer' });
+		if (!(await underLimit(env.KEY_LIMITER, `self:${(await sha256hex(key)).slice(0, 16)}`))) return json({ error: 'Rate limit exceeded' }, 429);
+		if (path === '/v1/keys/rotate') {
+			const r = await rotateKey(env, key);
+			if (!r) return json({ error: 'Invalid or revoked API key' }, 401);
+			await rebindLicense(env, r.previous, r.issued);
+			const { aws, ...issued } = r.issued;
+			return json({ ...issued, revoked: r.previous.id, note: 'The old key is revoked. This key is shown once.' }, 201);
+		}
+		const r = await revokeOwnKey(env, key);
+		if (!r) return json({ error: 'Invalid or revoked API key' }, 401);
+		await rebindLicense(env, r, null);
+		return json({ revoked: r.id });
+	}
+
 	return {
 		async fetch(request, env = {}, ctx) {
 			const url = new URL(request.url);
@@ -232,6 +255,11 @@ export function createWorker(def) {
 				const tm = path.match(/^\/v1\/tools\/([A-Za-z0-9_.-]+)$/);
 				if (tm) return await handleTool(request, env, ctx, decodeURIComponent(tm[1]));
 				if (path.startsWith('/admin/')) return await handleAdmin(request, env, path);
+				if (path === '/v1/keys/rotate' || path === '/v1/keys/revoke') return await handleOwnKey(request, env, path);
+				if (path.startsWith('/aws/')) {
+					const r = await handleAwsMarketplace(request, env, def, path);
+					if (r) return r;
+				}
 				if (request.method === 'GET' || request.method === 'HEAD') {
 					switch (path) {
 						case '/':

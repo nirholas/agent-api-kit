@@ -118,6 +118,8 @@ npx @nirholas/agent-api-kit keys revoke https://weather-tools.example.workers.de
 
 Keys are `aak_` plus 40 base62 characters. Only their SHA-256 is stored, and the plaintext is shown once. Revocation reaches every Cloudflare location within about a minute: KV is eventually consistent, and each Worker instance caches a key lookup for 60 seconds.
 
+Key holders can rotate their own key (`POST /v1/keys/rotate` with the key as `Authorization: Bearer`: the old key stops working and a new one comes back once) or revoke it (`POST /v1/keys/revoke`).
+
 Rate limits use Cloudflare's rate-limiting binding, which counts per location and is approximate. Treat the free tier as a soft limit, not a quota.
 
 ## Endpoints
@@ -134,8 +136,14 @@ Rate limits use Cloudflare's rate-limiting binding, which counts per location an
 | `GET /` | landing page (HTML; JSON with `?format=json`; Markdown with `Accept: text/markdown`) |
 | `GET /health` | liveness |
 | `/admin/keys` | key administration (admin token) |
+| `POST /v1/keys/rotate`, `POST /v1/keys/revoke` | a key holder rotates or revokes their own key |
+| `/aws/register`, `/aws/events` | AWS Marketplace fulfillment and subscription events, when `AWS_MP_*` is set ([guide](docs/aws-marketplace.md)) |
 
 Add your own routes with a `fetch(request, env, ctx)` function on the definition. It runs after the built-in routes and returns a `Response`, or nothing to fall through to 404.
+
+## Sell on AWS Marketplace
+
+A kit Worker can be listed on AWS Marketplace as an MCP server or API-based AI agent, free or paid. Set `AWS_MP_ACCESS_KEY_ID` and `AWS_MP_SECRET_ACCESS_KEY` (an IAM user in the seller account allowed only `aws-marketplace:ResolveCustomer`) and `AWS_MP_EVENTS_TOKEN`, then use `https://<worker>/aws/register` as the listing's fulfillment URL. Subscribers get an API key on that page; an EventBridge API destination pointed at `/aws/events` revokes it when the subscription ends. Setup, IAM policy and EventBridge commands: [docs/aws-marketplace.md](docs/aws-marketplace.md).
 
 ## Add the API to an existing site's Worker
 
@@ -153,7 +161,7 @@ With `[assets]`, list the API paths in `run_worker_first` so they reach the Work
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-run_worker_first = ["/mcp", "/v1/*", "/api", "/api/*", "/openapi.json", "/health", "/.well-known/mcp/*", "/.well-known/mcp.json", "/.well-known/x402", "/admin/*"]
+run_worker_first = ["/mcp", "/v1/*", "/api", "/api/*", "/openapi.json", "/health", "/.well-known/mcp/*", "/.well-known/mcp.json", "/.well-known/x402", "/admin/*", "/aws/*"]
 ```
 
 ## Use a hosted server from a local MCP client

@@ -6,7 +6,8 @@ agent-api-kit turns one tool definition into an MCP server (stdio and Streamable
 
 - `src/protocol.js`: transport-independent MCP JSON-RPC core (`createMcp`), with `authorize` and `toolMeta` hooks
 - `src/worker.js`: `createWorker(def)`: routing, the access decision (`decide`), REST, MCP over HTTP, admin
-- `src/auth.js`: API keys (SHA-256 in KV), rate-limit binding helper, admin token (string or Secrets Store)
+- `src/auth.js`: API keys (SHA-256 in KV), self-service rotate/revoke, rate-limit binding helper, admin token (string or Secrets Store)
+- `src/aws-marketplace.js`: AWS Marketplace fulfillment (`/aws/register`, `ResolveCustomer` with a dependency-free SigV4 signer, `/aws/events` from EventBridge)
 - `src/payments.js`, `src/x402.js`: x402 v1/v2 terms, payload matching, facilitator client
 - `src/docs.js`: OpenAPI, llms.txt, server card, x402 discovery, landing page
 - `src/stdio.js`: `serveStdio(def)` and `proxyStdio({ url })`
