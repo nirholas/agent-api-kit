@@ -1,0 +1,130 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  agent-api-kit on AWS Marketplace: an IAM user that may only call ResolveCustomer
+  (its access key goes into the Worker as AWS_MP_ACCESS_KEY_ID / AWS_MP_SECRET_ACCESS_KEY),
+  and an EventBridge rule that sends subscription events to the Worker's /aws/events.
+  Launch it in the SELLER account, in us-east-1.
+
+Parameters:
+  WorkerUrl:
+    Type: String
+    Description: Origin of the Worker, no trailing slash (e.g. https://my-api.example.workers.dev)
+    AllowedPattern: '^https://[^/]+$'
+    ConstraintDescription: https:// followed by a host, with no path and no trailing slash
+  EventsToken:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: The Worker's AWS_MP_EVENTS_TOKEN secret; EventBridge sends it in the x-aws-mp-events-token header
+
+Rules:
+  UsEast1Only:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: AWS Marketplace sends seller events to us-east-1; launch this stack there.
+
+Resources:
+  ResolverUser:
+    Type: AWS::IAM::User
+    Properties:
+      Policies:
+        - PolicyName: resolve-customer-only
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: aws-marketplace:ResolveCustomer
+                Resource: '*'
+
+  ResolverKey:
+    Type: AWS::IAM::AccessKey
+    Properties:
+      UserName: !Ref ResolverUser
+
+  EventsConnection:
+    Type: AWS::Events::Connection
+    Properties:
+      Description: Shared-secret header for the Worker's /aws/events
+      AuthorizationType: API_KEY
+      AuthParameters:
+        ApiKeyAuthParameters:
+          ApiKeyName: x-aws-mp-events-token
+          ApiKeyValue: !Ref EventsToken
+
+  EventsDestination:
+    Type: AWS::Events::ApiDestination
+    Properties:
+      ConnectionArn: !GetAtt EventsConnection.Arn
+      InvocationEndpoint: !Sub '${WorkerUrl}/aws/events'
+      HttpMethod: POST
+      InvocationRateLimitPerSecond: 10
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  InvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-worker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: events:InvokeApiDestination
+                Resource: !GetAtt EventsDestination.Arn
+
+  SubscriptionEvents:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: AWS Marketplace license and agreement events to the Worker
+      EventPattern:
+        source: [aws.agreement-marketplace]
+        detail-type:
+          - License Updated - Manufacturer
+          - License Deprovisioned - Manufacturer
+          - Purchase Agreement Ended - Proposer
+          - Purchase Agreement Ended - Manufacturer
+      Targets:
+        - Id: worker
+          Arn: !GetAtt EventsDestination.Arn
+          RoleArn: !GetAtt InvokeRole.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 185
+            MaximumEventAgeInSeconds: 86400
+          DeadLetterConfig:
+            Arn: !GetAtt DeadLetterQueue.Arn
+
+  DeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref DeadLetterQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt DeadLetterQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt SubscriptionEvents.Arn
+
+Outputs:
+  AccessKeyId:
+    Description: AWS_MP_ACCESS_KEY_ID for the Worker
+    Value: !Ref ResolverKey
+  SecretAccessKey:
+    Description: AWS_MP_SECRET_ACCESS_KEY for the Worker. This key can only call ResolveCustomer.
+    Value: !GetAtt ResolverKey.SecretAccessKey
+  DeadLetterQueueUrl:
+    Description: Events the Worker did not accept after a day of retries land here
+    Value: !Ref DeadLetterQueue

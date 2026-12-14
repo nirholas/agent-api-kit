@@ -18,6 +18,13 @@ The `/aws/*` routes answer 404 until `AWS_MP_ACCESS_KEY_ID`, `AWS_MP_SECRET_ACCE
 
 This covers registration-based access. For per-request x402 billing through AWS (the **Agentic Commerce** access model), the endpoint must sign AWS quotes and verify AWS payment tokens instead; see AWS's [Listing Agentic Commerce products](https://docs.aws.amazon.com/marketplace/latest/userguide/agentic-commerce-products.html).
 
+## Quick path: one stack and one script
+
+1. In the seller account, open CloudFormation in **us-east-1**, choose **Create stack → With new resources**, upload [`deploy/aws-marketplace.yaml`](../deploy/aws-marketplace.yaml), and give it the Worker origin and the Worker's `AWS_MP_EVENTS_TOKEN`. It creates the ResolveCustomer-only IAM user and its access key, and the EventBridge rule, connection, API destination, invoke role and dead-letter queue described below.
+2. Run `deploy/aws-marketplace-finish.sh <worker-name> https://<worker-origin>` and paste the stack's `AccessKeyId` and `SecretAccessKey` outputs when asked. It sets the Worker secrets and sends a made-up registration token through `/aws/register`; AWS answering "not valid" proves the signature and permission work.
+
+Sections 1 and 2 are the same setup done by hand.
+
 ## 1. Credentials for ResolveCustomer
 
 `ResolveCustomer` only works when it is called by the AWS account that published the product. In that seller account, create an IAM user for the Worker with only this policy, and an access key for it:
